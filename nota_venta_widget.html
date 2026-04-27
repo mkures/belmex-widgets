@@ -71,7 +71,7 @@
 <script src="https://docs.getgrist.com/grist-plugin-api.js"></script>
 <script>
 grist.ready({
-  requiredAccess: 'read table',
+  requiredAccess: 'full',
   columns: [
     {name: 'date_vente', type: 'Date'},
     {name: 'client', type: 'Text'},
@@ -97,28 +97,42 @@ function fmtDate(ts) {
   return d.toISOString().split('T')[0];
 }
 
-// Fetch vente_lignes for a given vente row id
+// Cache produits
+var produitsCache = null;
+async function getProducts() {
+  if (!produitsCache) {
+    try { produitsCache = await grist.docApi.fetchTable('Produits'); } catch(e) { produitsCache = null; }
+  }
+  return produitsCache;
+}
+
+function getProductName(produits, id) {
+  if (!produits) return 'Producto ' + id;
+  for (var j = 0; j < produits.id.length; j++) {
+    if (produits.id[j] === id) return produits.nom_produit[j];
+  }
+  return 'Producto ' + id;
+}
+
+function getProductSku(produits, id) {
+  if (!produits) return '';
+  for (var j = 0; j < produits.id.length; j++) {
+    if (produits.id[j] === id) return produits.sku[j];
+  }
+  return '';
+}
+
 async function fetchLignes(venteId) {
   try {
     var table = await grist.docApi.fetchTable('Vente_Lignes');
+    var produits = await getProducts();
     var lignes = [];
     for (var i = 0; i < table.id.length; i++) {
       if (table.vente[i] === venteId) {
-        // Get product name
-        var produitId = table.produit[i];
-        var nom = 'Producto ' + produitId;
-        try {
-          var produits = await grist.docApi.fetchTable('Produits');
-          for (var j = 0; j < produits.id.length; j++) {
-            if (produits.id[j] === produitId) {
-              nom = produits.nom_produit[j];
-              break;
-            }
-          }
-        } catch(e) {}
-
+        var pid = table.produit[i];
         lignes.push({
-          nom: nom,
+          sku: getProductSku(produits, pid),
+          nom: getProductName(produits, pid),
           quantite: table.quantite[i],
           prix: table.prix_unitaire_ht[i],
           ht: table.venta_ligne_ht[i],
@@ -130,7 +144,7 @@ async function fetchLignes(venteId) {
     return lignes;
   } catch(e) {
     console.error('Error fetching lignes:', e);
-    return [];
+    return [{nom: 'Error: accorde "Lecture complete du document" au widget', quantite: '', prix: '', ht: '', iva: '', ttc: ''}];
   }
 }
 
@@ -166,17 +180,18 @@ grist.onRecord(async function(record) {
 
   // Lines table
   html += '<table><thead><tr>';
-  html += '<th>Producto</th><th class="num">Cant.</th><th class="num">Precio unit.</th><th class="num">Subtotal</th>';
+  html += '<th>C\u00f3digo</th><th>Producto</th><th class="num">Cant.</th><th class="num">Precio unit.</th><th class="num">Subtotal</th>';
   html += '</tr></thead><tbody>';
 
   if (lignes.length === 0) {
-    html += '<tr><td colspan="4" style="text-align:center;color:#999;padding:20px;">Sin l\u00edneas de venta</td></tr>';
+    html += '<tr><td colspan="5" style="text-align:center;color:#999;padding:20px;">Sin l\u00edneas — accorde "Lecture compl\u00e8te du document" al widget</td></tr>';
   } else {
     for (var i = 0; i < lignes.length; i++) {
       var l = lignes[i];
       html += '<tr>';
+      html += '<td style="font-size:11px;color:#666;">' + (l.sku || '') + '</td>';
       html += '<td>' + l.nom + '</td>';
-      html += '<td class="num">' + (l.quantite || 0) + '</td>';
+      html += '<td class="num">' + (l.quantite || 0).toLocaleString('es-MX') + '</td>';
       html += '<td class="num">' + fmt(l.prix) + '</td>';
       html += '<td class="num">' + fmt(l.ht) + '</td>';
       html += '</tr>';
