@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Nota de Venta - Belmex</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'Segoe UI', Arial, sans-serif; padding: 24px; color: #1a1a2e; background: #fff; }
+
+  .nota { max-width: 700px; margin: 0 auto; }
+
+  /* Header */
+  .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #1a1a2e; padding-bottom: 16px; margin-bottom: 20px; }
+  .brand h1 { font-size: 22px; font-weight: 700; letter-spacing: 1px; }
+  .brand p { font-size: 11px; color: #666; margin-top: 2px; }
+  .doc-info { text-align: right; }
+  .doc-info .doc-type { font-size: 16px; font-weight: 700; color: #1a1a2e; text-transform: uppercase; }
+  .doc-info .doc-num { font-size: 13px; color: #666; margin-top: 4px; }
+  .doc-info .doc-date { font-size: 13px; color: #333; margin-top: 2px; }
+
+  /* Client info */
+  .client-box { background: #f5f7fa; border-radius: 6px; padding: 14px 18px; margin-bottom: 20px; }
+  .client-box h3 { font-size: 11px; text-transform: uppercase; color: #888; margin-bottom: 6px; letter-spacing: 0.5px; }
+  .client-box .name { font-size: 16px; font-weight: 600; }
+  .client-box .detail { font-size: 12px; color: #555; margin-top: 2px; }
+
+  /* Table */
+  table { width: 100%; border-collapse: collapse; margin-bottom: 20px; }
+  thead th { background: #1a1a2e; color: #fff; padding: 8px 12px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; text-align: left; }
+  thead th.num { text-align: right; }
+  tbody td { padding: 8px 12px; border-bottom: 1px solid #e5e7eb; font-size: 13px; }
+  tbody td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tbody tr:last-child td { border-bottom: 2px solid #1a1a2e; }
+
+  /* Totals */
+  .totals { display: flex; justify-content: flex-end; margin-bottom: 24px; }
+  .totals table { width: 260px; }
+  .totals td { padding: 4px 12px; font-size: 13px; border: none; }
+  .totals td.num { font-weight: 500; }
+  .totals tr.grand td { font-size: 16px; font-weight: 700; border-top: 2px solid #1a1a2e; padding-top: 8px; }
+
+  /* Footer */
+  .footer { border-top: 1px solid #ddd; padding-top: 12px; font-size: 10px; color: #999; display: flex; justify-content: space-between; }
+
+  /* Payment info */
+  .payment { background: #f0fdf4; border-radius: 6px; padding: 10px 14px; margin-bottom: 16px; font-size: 12px; }
+  .payment strong { color: #166534; }
+
+  /* Print */
+  .no-print { margin-bottom: 16px; }
+  .btn-print { background: #1a1a2e; color: #fff; border: none; padding: 10px 24px; border-radius: 6px; font-size: 14px; cursor: pointer; }
+  .btn-print:hover { background: #2d2d5e; }
+  .empty-state { text-align: center; color: #999; padding: 60px 20px; font-size: 15px; }
+
+  @media print {
+    .no-print { display: none; }
+    body { padding: 0; }
+    .nota { max-width: 100%; }
+  }
+</style>
+</head>
+<body>
+
+<div class="nota" id="nota">
+  <div class="empty-state" id="empty">
+    Selecciona una venta para generar la nota.
+  </div>
+</div>
+
+<script src="https://docs.getgrist.com/grist-plugin-api.js"></script>
+<script>
+grist.ready({
+  requiredAccess: 'read table',
+  columns: [
+    {name: 'date_vente', type: 'Date'},
+    {name: 'client', type: 'Text'},
+    {name: 'canal', type: 'Text'},
+    {name: 'mode_paiement', type: 'Text'},
+    {name: 'facture', type: 'Bool'},
+    {name: 'paye', type: 'Bool'},
+    {name: 'venta_total_ht', type: 'Numeric'},
+    {name: 'iva_total', type: 'Numeric'},
+    {name: 'venta_total_ttc', type: 'Numeric'},
+  ]
+});
+
+// Format currency
+function fmt(n) {
+  return '$' + (n || 0).toLocaleString('es-MX', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+}
+
+// Format date
+function fmtDate(ts) {
+  if (!ts) return '';
+  var d = new Date(ts * 1000);
+  return d.toISOString().split('T')[0];
+}
+
+// Fetch vente_lignes for a given vente row id
+async function fetchLignes(venteId) {
+  try {
+    var table = await grist.docApi.fetchTable('Vente_Lignes');
+    var lignes = [];
+    for (var i = 0; i < table.id.length; i++) {
+      if (table.vente[i] === venteId) {
+        // Get product name
+        var produitId = table.produit[i];
+        var nom = 'Producto ' + produitId;
+        try {
+          var produits = await grist.docApi.fetchTable('Produits');
+          for (var j = 0; j < produits.id.length; j++) {
+            if (produits.id[j] === produitId) {
+              nom = produits.nom_produit[j];
+              break;
+            }
+          }
+        } catch(e) {}
+
+        lignes.push({
+          nom: nom,
+          quantite: table.quantite[i],
+          prix: table.prix_unitaire_ht[i],
+          ht: table.venta_ligne_ht[i],
+          iva: table.iva_ligne[i],
+          ttc: table.venta_ligne_ttc[i],
+        });
+      }
+    }
+    return lignes;
+  } catch(e) {
+    console.error('Error fetching lignes:', e);
+    return [];
+  }
+}
+
+var venteRowId = null;
+
+grist.onRecord(async function(record) {
+  venteRowId = record.id;
+  var lignes = await fetchLignes(record.id);
+
+  var dateStr = fmtDate(record.date_vente);
+  var venteNum = 'VTE-' + String(record.id).padStart(3, '0');
+
+  var html = '';
+
+  // Print button
+  html += '<div class="no-print"><button class="btn-print" onclick="window.print()">Imprimir</button></div>';
+
+  // Header
+  html += '<div class="header">';
+  html += '<div class="brand"><h1>BELMEX / LE CAM\u00c9L\u00c9ON</h1><p>Chocolater\u00eda artesanal \u2022 Ciudad de M\u00e9xico</p></div>';
+  html += '<div class="doc-info">';
+  html += '<div class="doc-type">Nota de Venta</div>';
+  html += '<div class="doc-num">' + venteNum + '</div>';
+  html += '<div class="doc-date">' + dateStr + '</div>';
+  html += '</div></div>';
+
+  // Client
+  html += '<div class="client-box">';
+  html += '<h3>Cliente</h3>';
+  html += '<div class="name">' + (record.client || '') + '</div>';
+  html += '<div class="detail">Canal: ' + (record.canal || '') + '</div>';
+  html += '</div>';
+
+  // Lines table
+  html += '<table><thead><tr>';
+  html += '<th>Producto</th><th class="num">Cant.</th><th class="num">Precio unit.</th><th class="num">Subtotal</th>';
+  html += '</tr></thead><tbody>';
+
+  if (lignes.length === 0) {
+    html += '<tr><td colspan="4" style="text-align:center;color:#999;padding:20px;">Sin l\u00edneas de venta</td></tr>';
+  } else {
+    for (var i = 0; i < lignes.length; i++) {
+      var l = lignes[i];
+      html += '<tr>';
+      html += '<td>' + l.nom + '</td>';
+      html += '<td class="num">' + (l.quantite || 0) + '</td>';
+      html += '<td class="num">' + fmt(l.prix) + '</td>';
+      html += '<td class="num">' + fmt(l.ht) + '</td>';
+      html += '</tr>';
+    }
+  }
+  html += '</tbody></table>';
+
+  // Totals
+  html += '<div class="totals"><table>';
+  html += '<tr><td>Subtotal HT</td><td class="num">' + fmt(record.venta_total_ht) + '</td></tr>';
+  html += '<tr><td>IVA 16%</td><td class="num">' + fmt(record.iva_total) + '</td></tr>';
+  html += '<tr class="grand"><td>TOTAL</td><td class="num">' + fmt(record.venta_total_ttc) + '</td></tr>';
+  html += '</table></div>';
+
+  // Payment
+  html += '<div class="payment">';
+  html += '<strong>Pago:</strong> ' + (record.mode_paiement || '') + ' ';
+  html += (record.paye ? '(Pagado)' : '(Pendiente)');
+  html += ' | <strong>Factura:</strong> ' + (record.facture ? 'S\u00ed' : 'No');
+  html += '</div>';
+
+  // Footer
+  html += '<div class="footer">';
+  html += '<span>Belmex / Le Cam\u00e9l\u00e9on - CDMX</span>';
+  html += '<span>Generado: ' + new Date().toISOString().split('T')[0] + '</span>';
+  html += '</div>';
+
+  document.getElementById('nota').innerHTML = html;
+});
+</script>
+</body>
+</html>
